@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Frog hop A to Z</title>
+<meta name="claude:search" content="An alphabet learning game for young children. The player finds and taps the next letter, and a frog jumps to that lily pad while the letter bounces and is spoken aloud, from A to Z. Two levels: match the letter shown, or remember what comes next. Illustrated pond scene with a day and night look. Also: ABC game, letter recognition, HTML5 canvas game.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600&display=swap">
+<style>
+:root{color-scheme:light dark;--dock:light-dark(#0b5563,#082b3a);--ink:light-dark(#0b3a46,#eafaf5);--sun:#ffd23f;--coral:#ff6b4a}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--dock);color:#fff;font:500 17px/1.4 Fredoka,"Trebuchet MS",sans-serif;display:flex;flex-direction:column;overflow:hidden}
+button{font:inherit;cursor:pointer;border:0;touch-action:manipulation}
+button:focus-visible,input:focus-visible+span{outline:4px solid var(--sun);outline-offset:3px}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+#stage{position:relative;flex:1;min-height:0}
+canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+header{position:absolute;inset:0 0 auto;padding:14px 16px;display:flex;align-items:center;gap:8px;color:var(--ink)}
+h1{margin:0;flex:1;font-size:clamp(21px,5vw,32px);line-height:1.05;font-weight:600}
+header button{min-height:44px;padding:0 14px;border-radius:22px;background:#fff;color:#0b3a46}
+#bar{position:absolute;inset:auto 0 0;height:8px;background:#0004}
+#fill{height:100%;width:4%;background:var(--sun);transition:width .4s}
+</style>
+<div id="stage">
+  <canvas id="c" role="img" aria-label="A frog on a row of lily pads, one for each letter"></canvas>
+  <header>
+    <h1>Frog hop A to Z</h1>
+    <button id="sound" aria-pressed="true">Sound on</button>
+    <button id="restart" hidden>Restart</button>
+  </header>
+  <div id="bar"><div id="fill"></div></div>
+</div>
+<style>
+#dock{background:var(--dock);padding:14px 16px 20px;min-height:176px;display:grid;place-items:center;text-align:center}
+#dock>div{width:100%;max-width:640px}
+#msg,#lead{margin:0 0 12px;font-size:22px;line-height:1.2}
+#picks{display:flex;justify-content:center;gap:clamp(8px,3vw,22px)}
+#picks button{flex:0 1 92px;aspect-ratio:1;border-radius:50%;font-size:clamp(32px,10vw,50px);font-weight:600;line-height:1;padding:0;color:#0b3a46;background:#fff;box-shadow:inset 0 -8px 0 #0b3a4626;transition:transform .15s,opacity .2s}
+#picks button:nth-child(5n+1){background:#ffd23f}#picks button:nth-child(5n+2){background:#ff9f8a}#picks button:nth-child(5n+3){background:#9be3f5}#picks button:nth-child(5n+4){background:#e3c4ff}#picks button:nth-child(5n){background:#ffc074}
+#picks button:active{transform:scale(.92)}
+#picks.busy button{opacity:.35}
+#picks .no{animation:no .4s}
+#picks .hint{box-shadow:0 0 0 6px #fff;animation:hint .8s infinite alternate}
+@keyframes no{25%{transform:translateX(-9px)}50%{transform:translateX(9px)}75%{transform:translateX(-6px)}}
+@keyframes hint{to{transform:scale(1.1)}}
+fieldset{border:0;margin:0 0 14px;padding:0;display:flex;flex-wrap:wrap;justify-content:center;gap:8px}
+legend{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+label{position:relative}label input{position:absolute;inset:0;opacity:0;margin:0;width:100%;height:100%;cursor:pointer}
+label span{display:block;padding:10px 16px;border-radius:24px;background:#ffffff22}
+label input:checked+span{background:#fff;color:#0b3a46}
+#go{min-height:54px;padding:0 38px;border-radius:27px;background:var(--sun);color:#0b3a46;font-size:22px;font-weight:600}
+</style>
+<main id="dock">
+  <div id="menu">
+    <p id="lead">Find the next letter to make the frog jump.</p>
+    <fieldset><legend>Level</legend>
+      <label><input type="radio" name="level" id="easy" value="easy" checked><span>Match the letter</span></label>
+      <label><input type="radio" name="level" id="hard" value="hard"><span>Remember what’s next</span></label>
+    </fieldset>
+    <button id="go">Start</button>
+  </div>
+  <div id="play" hidden>
+    <p id="msg" aria-live="polite"></p>
+    <div id="picks"></div>
+  </div>
+</main>
+<script>
+{
+/* ---------- Settings you may want to change ---------- */
+const JUMP_TIME = 0.75;      // seconds in the air
+const LAND_TIME = 0.9;       // pause while the letter celebrates
+const CHOICES = { easy: 3, hard: 5 };
+const VOICE_LANG = 'en-GB';  // 'en-US' says "zee" (also change SAY.Z)
+const SAY = { A: 'ay', Z: 'zed' }; // spellings that browser voices read correctly
+
+/* ---------- State ---------- */
+const $ = id => document.getElementById(id);
+const ABC = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'];
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+const night = matchMedia('(prefers-color-scheme: dark)');
+let state = 'menu';          // menu | idle | jumping | landed | finished
+let level = 'easy', sound = true;
+let index = 0, t = 0, timer = 0, misses = 0, firstTry = 0, clock = 0, cam = 0;
+let bits = [], ripples = [];
+const pads = ABC.map(char => ({ char, pop: 0, lift: 0 }));
+pads[0].lift = 1;
+
+/* ---------- Sound ---------- */
+let audio, lastWord;
+function tone(from, to, length, type = 'sine', volume = .16) {
+  if (!sound || !audio) return;
+  const o = audio.createOscillator(), g = audio.createGain(), now = audio.currentTime;
+  o.type = type;
+  o.frequency.setValueAtTime(from, now);
+  o.frequency.exponentialRampToValueAtTime(to, now + length);
+  g.gain.setValueAtTime(volume, now);
+  g.gain.exponentialRampToValueAtTime(.001, now + length);
+  o.connect(g).connect(audio.destination);
+  o.start(now); o.stop(now + length);
+}
+const spoken = char => SAY[char] || char.toLowerCase();
+function say(words, cut = true) {
+  if (!sound || !window.speechSynthesis) return;
+  if (cut) speechSynthesis.cancel();
+  lastWord = new SpeechSynthesisUtterance(words);
+  lastWord.lang = VOICE_LANG;
+  lastWord.rate = .85;
+  lastWord.pitch = 1.2;
+  speechSynthesis.speak(lastWord);
+}
+function wakeAudio() {
+  try { audio ||= new (window.AudioContext || window.webkitAudioContext)(); audio.resume().catch(() => {}); } catch {}
+}
+
+/* ---------- Game rules ---------- */
+function shuffle(a) {
+  for (let i = a.length - 1; i > 0; i--) { const j = Math.random() * (i + 1) | 0; [a[i], a[j]] = [a[j], a[i]]; }
+  return a;
+}
+function show() {
+  const menu = state === 'menu' || state === 'finished';
+  $('menu').hidden = !menu;
+  $('play').hidden = menu;
+  $('restart').hidden = menu;
+  $('fill').style.width = (index + 1) / 26 * 100 + '%';
+}
+function ask(speak = true) {
+  state = 'idle';
+  misses = 0;
+  const target = ABC[index + 1];
+  const others = shuffle(ABC.filter(c => c !== target)).slice(0, CHOICES[level] - 1);
+  const letters = shuffle([target, ...others]);
+  const box = $('picks');
+  while (box.children.length < letters.length) box.append(document.createElement('button'));
+  while (box.children.length > letters.length) box.lastChild.remove();
+  [...box.children].forEach((b, i) => { b.textContent = letters[i]; b.className = ''; });
+  box.className = '';
+  $('msg').textContent = level === 'easy' ? `Find the letter ${target}` : `What comes after ${ABC[index]}?`;
+  if (speak) say(level === 'easy' ? `Find, ${spoken(target)}` : 'What comes next?', false);
+  show();
+}
+function pick(button) {
+  if (state !== 'idle') return;
+  wakeAudio();
+  const char = button.textContent, target = ABC[index + 1];
+  if (char === target) {
+    if (!misses) firstTry++;
+    state = 'jumping'; t = 0;
+    pads[index].lift = 0;
+    $('picks').className = 'busy';
+    $('msg').textContent = 'Jump!';
+    window.speechSynthesis?.cancel();
+    tone(220, 620, .3, 'triangle');
+    return;
+  }
+  misses++;
+  tone(200, 130, .25, 'triangle');
+  say(`That's ${spoken(char)}`);
+  $('msg').textContent = level === 'easy' ? `That’s ${char}. Look for ${target}` : `That’s ${char}. Try another`;
+  button.classList.remove('no'); void button.offsetWidth; button.classList.add('no');
+  if (misses > 1) [...$('picks').children].find(b => b.textContent === target).classList.add('hint');
+}
+function land() {
+  index++;
+  state = 'landed'; timer = 0;
+  const p = pads[index];
+  p.pop = 1; p.lift = 1;
+  ripples.push({ i: index, age: 0 });
+  burst(index === 25 ? 90 : 16);
+  tone(520, 780, .18); setTimeout(() => tone(780, 1050, .25), 110);
+  say(spoken(p.char));
+  $('msg').textContent = `${p.char}!`;
+  show();
+}
+function finish() {
+  state = 'finished';
+  $('lead').textContent = `You reached Z! ${firstTry} of 25 found first try.`;
+  $('go').textContent = 'Play again';
+  say('Well done! You know your alphabet!', false);
+  show();
+  $('go').focus();
+}
+function start() {
+  wakeAudio();
+  index = 0; firstTry = 0; bits = []; ripples = [];
+  pads.forEach(p => { p.pop = 0; p.lift = 0; });
+  pads[0].pop = pads[0].lift = 1;
+  say(spoken('A'));
+  ask();
+}
+function toMenu() {
+  window.speechSynthesis?.cancel();
+  state = 'menu'; index = 0; bits = [];
+  pads.forEach(p => { p.pop = 0; p.lift = 0; }); pads[0].lift = 1;
+  $('lead').textContent = 'Find the next letter to make the frog jump.';
+  $('go').textContent = 'Start';
+  show();
+}
+
+/* ---------- Drawing ---------- */
+const canvas = $('c'), g = canvas.getContext('2d');
+let W = 1, H = 1;
+const DAY = { sky: ['#8fdcf2', '#fff0c2'], orb: '#ffd23f', hill: ['#7fcfb4', '#48b08e'], water: ['#35b3c4', '#0b7285'], pad: '#5cbf4a', edge: '#2f8a3c', ink: '#0b3a46', reed: '#2a7d5a' };
+const NIGHT = { sky: ['#10264d', '#3f5c8f'], orb: '#fff3cf', hill: ['#274a72', '#1b3b58'], water: ['#1c6078', '#0a3145'], pad: '#3f9a4b', edge: '#1f6436', ink: '#ffffff', reed: '#123f3c' };
+const palette = () => { const d = document.documentElement.dataset.theme; return d === 'dark' || (d !== 'light' && night.matches) ? NIGHT : DAY; };
+const gap = () => Math.max(165, Math.min(W * .4, 300));
+const unit = () => Math.max(.62, Math.min(1.25, H / 430));
+const padX = i => i * gap();
+const padY = i => H * .79 + Math.sin(i * 1.7) * H * .045;
+
+function ellipse(x, y, rx, ry, color, turn = 0) {
+  g.fillStyle = color; g.beginPath(); g.ellipse(x, y, rx, ry, turn, 0, 7); g.fill();
+}
+function fade(y0, y1, [a, b]) {
+  const f = g.createLinearGradient(0, y0, 0, y1); f.addColorStop(0, a); f.addColorStop(1, b); return f;
+}
+function frogAt() {
+  if (state !== 'jumping') return { x: padX(index), y: padY(index), air: 0 };
+  const up = Math.sin(t * Math.PI);
+  return {
+    x: padX(index) + gap() * t,
+    y: padY(index) + (padY(index + 1) - padY(index)) * t - up * H * .3,
+    air: up
+  };
+}
+function burst(n) {
+  if (calm.matches) return;
+  const u = unit(), colors = ['#ffd23f', '#ff6b4a', '#ffffff', '#e3c4ff', '#9be3f5'];
+  for (let i = 0; i < n; i++) bits.push({
+    x: padX(index), y: padY(index) - 120 * u, vx: (Math.random() - .5) * 420, vy: -Math.random() * 330 - 40,
+    r: 4 + Math.random() * 5, c: colors[i % 5], life: 1.6
+  });
+}
+function scenery(p) {
+  const horizon = H * .56;
+  g.fillStyle = fade(0, horizon, p.sky); g.fillRect(0, 0, W, horizon + 1);
+  if (p === NIGHT) for (let i = 0; i < 40; i++) ellipse((i * 197.3) % W, (i * 71.7) % (horizon * .7), 1.4, 1.4, '#ffffffaa');
+  ellipse(W * .8, H * .27, H * .09, H * .09, p.orb);
+  if (p === DAY) for (let i = 0; i < 4; i++) {
+    const span = W + 300, x = ((i * 330 - cam * .08 + clock * 5) % span + span) % span - 150, y = H * (.2 + (i % 2) * .13);
+    ellipse(x, y, 52, 15, '#ffffffcc'); ellipse(x - 12, y - 12, 24, 19, '#ffffffcc'); ellipse(x + 17, y - 8, 19, 15, '#ffffffcc');
+  }
+  p.hill.forEach((color, layer) => {
+    g.fillStyle = color; g.beginPath(); g.moveTo(0, horizon + 1);
+    for (let x = 0; x <= W + 12; x += 12) {
+      const wx = x + cam * (.15 + layer * .15);
+      g.lineTo(x, horizon - H * (.11 - layer * .055) - Math.sin(wx / (150 - layer * 50)) * H * .035);
+    }
+    g.lineTo(W + 12, horizon + 1); g.fill();
+  });
+  g.fillStyle = fade(horizon, H, p.water); g.fillRect(0, horizon, W, H - horizon);
+  g.strokeStyle = '#ffffff40'; g.lineWidth = 3; g.lineCap = 'round';
+  for (let i = 0; i < 16; i++) {
+    const span = W + 160, x = ((i * 173 - cam * .8 + Math.sin(clock + i) * 8) % span + span) % span - 80, y = horizon + (H - horizon) * ((i * 37 % 100) / 100);
+    g.beginPath(); g.moveTo(x, y); g.lineTo(x + 24 + i % 3 * 12, y); g.stroke();
+  }
+  for (let i = -1; i < 28; i++) {
+    const x = padX(i) + gap() * .5 - cam; if (x < -80 || x > W + 80) continue;
+    for (let k = 0; k < 3; k++) {
+      const top = horizon - H * (.02 + k * .03), sway = Math.sin(clock + i + k) * 3, rx = x + k * 13;
+      g.strokeStyle = p.reed; g.lineWidth = 4; g.beginPath(); g.moveTo(rx, horizon + 14); g.quadraticCurveTo(rx, top + 20, rx + sway, top); g.stroke();
+      if (k !== 1) ellipse(rx + sway, top, 5, 14, '#8a4b2a');
+    }
+  }
+}
+function drawPad(i, p) {
+  const x = padX(i) - cam, u = unit(); if (x < -200 || x > W + 200) return;
+  const y = padY(i) + pads[i].pop * 7;
+  ellipse(x, y + 12 * u, 76 * u, 22 * u, '#00000030');
+  ellipse(x, y + 5 * u, 74 * u, 22 * u, p.edge);
+  ellipse(x, y, 74 * u, 21 * u, p.pad);
+  g.strokeStyle = p.edge; g.lineWidth = 2;
+  for (let k = 0; k < 7; k++) { const a = k * .9 + .3; g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * 60 * u, y + Math.sin(a) * 17 * u); g.stroke(); }
+  if (i < index) { // a flower opens on every pad already visited
+    const fx = x + 48 * u, fy = y - 5 * u;
+    for (const a of [-1.1, -.55, 0, .55, 1.1]) ellipse(fx + Math.sin(a) * 11 * u, fy - Math.cos(a) * 9 * u, 6 * u, 12 * u, a ? '#ffb3c7' : '#ffd6e1', a);
+    ellipse(fx, fy, 6 * u, 4 * u, '#ffd23f');
+  }
+}
+function drawLetter(i, p) {
+  const x = padX(i) - cam, u = unit(); if (x < -200 || x > W + 200) return;
+  const pad = pads[i], next = i === index + 1, hide = level === 'hard' && i > index && state !== 'menu';
+  const pulse = next && state === 'idle' && !calm.matches ? Math.sin(clock * 4) * .05 : 0;
+  g.save();
+  g.translate(x, padY(i) - (44 + pad.up * 108) * u);
+  g.rotate(calm.matches ? 0 : Math.sin(pad.pop * 14) * .22 * pad.pop);
+  const s = u * (1 + pad.pop * .6 + pulse); g.scale(s, s);
+  g.font = '600 74px Fredoka,"Trebuchet MS",sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.lineJoin = 'round'; g.lineWidth = 12; g.strokeStyle = '#ffffff';
+  g.globalAlpha = i > index + 1 ? .75 : 1;
+  const text = hide ? '?' : pad.char;
+  g.strokeText(text, 0, 0);
+  g.fillStyle = i === index ? '#e2492a' : next ? '#0b5563' : '#3d7f8c';
+  g.fillText(text, 0, 0);
+  g.restore();
+}
+function drawFrog() {
+  const f = frogAt(), u = unit() * 1.05, squash = state === 'landed' ? Math.max(0, 1 - timer * 4) * .28 : 0;
+  const breathe = calm.matches ? 0 : Math.sin(clock * 3) * .015;
+  const skin = '#8ddb3c', shade = '#58a823', a = f.air, party = state === 'finished' && !calm.matches ? Math.abs(Math.sin(clock * 5)) * 14 : 0;
+  g.save();
+  g.translate(f.x - cam, f.y - 2 - party);
+  g.rotate(state === 'jumping' ? (t - .5) * .7 : 0);
+  g.scale(u * (1 + squash), u * (1 - squash + breathe));
+  g.lineCap = g.lineJoin = 'round';
+  // back legs stretch out while in the air
+  g.strokeStyle = shade; g.lineWidth = 13;
+  for (const side of [-1, 1]) {
+    g.beginPath(); g.moveTo(side * 20, -20);
+    g.lineTo(side * (38 - a * 14), -16 + a * 16);
+    g.lineTo(side * (30 - a * 2), -4 + a * 38); g.lineTo(side * (42 - a * 4), -4 + a * 42); g.stroke();
+  }
+  ellipse(0, -30, 33, 29, shade); ellipse(-2, -32, 31, 27, skin); ellipse(0, -22, 20, 17, '#e9f7b5');
+  // arms lift in the air
+  g.strokeStyle = skin; g.lineWidth = 9;
+  for (const side of [-1, 1]) { g.beginPath(); g.moveTo(side * 22, -30); g.lineTo(side * (25 + a * 17), -4 - a * 44); g.stroke(); }
+  // head
+  ellipse(0, -59, 37, 25, shade); ellipse(-1, -61, 36, 24, skin);
+  const blink = clock % 3.6 < .12 ? .12 : 1;
+  for (const side of [-1, 1]) {
+    ellipse(side * 19, -81, 14, 14, skin);
+    ellipse(side * 19, -82, 10, 10 * blink, '#fff');
+    ellipse(side * 19 + 3, -82, 5.5, 5.5 * blink, '#0b3a46');
+    if (blink === 1) ellipse(side * 19 + 5, -84.5, 1.8, 1.8, '#fff');
+    ellipse(side * 26, -55, 6, 4, '#ff9f8a');
+  }
+  g.strokeStyle = '#0b3a46'; g.lineWidth = 3;
+  if (a > .15 || state === 'landed' || state === 'finished') { ellipse(0, -53, 10, 8, '#a8322a'); ellipse(0, -49, 6, 3.5, '#ff8a80'); }
+  else { g.beginPath(); g.arc(0, -63, 15, .5, Math.PI - .5); g.stroke(); }
+  g.restore();
+}
+function draw() {
+  const p = palette();
+  g.clearRect(0, 0, W, H);
+  scenery(p);
+  for (const r of ripples) {
+    g.strokeStyle = `rgba(255,255,255,${.7 * (1 - r.age)})`; g.lineWidth = 4;
+    g.beginPath(); g.ellipse(padX(r.i) - cam, padY(r.i) + 6, (75 + r.age * 70) * unit(), (22 + r.age * 22) * unit(), 0, 0, 7); g.stroke();
+  }
+  pads.forEach((_, i) => drawPad(i, p));
+  pads.forEach((_, i) => { if (i !== index) drawLetter(i, p); });
+  drawFrog();
+  drawLetter(index, p);
+  for (const b of bits) { g.globalAlpha = Math.min(1, b.life); ellipse(b.x - cam, b.y, b.r, b.r, b.c); }
+  g.globalAlpha = 1;
+}
+
+/* ---------- Loop ---------- */
+function update(dt) {
+  clock += dt;
+  if (state === 'jumping') { t = Math.min(1, t + dt / JUMP_TIME); if (t === 1) land(); }
+  else if (state === 'landed') { timer += dt; if (timer > LAND_TIME) index === 25 ? finish() : ask(); }
+  for (const p of pads) {
+    p.pop = Math.max(0, p.pop - dt * 1.3);
+    p.up = (p.up ?? p.lift) + (p.lift - (p.up ?? p.lift)) * Math.min(1, dt * 10);
+  }
+  for (const b of bits) { b.x += b.vx * dt; b.y += b.vy * dt; b.vy += 620 * dt; b.life -= dt; }
+  bits = bits.filter(b => b.life > 0);
+  for (const r of ripples) r.age += dt * 1.2;
+  ripples = ripples.filter(r => r.age < 1);
+  cam += (frogAt().x - W * .32 - cam) * Math.min(1, dt * 5);
+}
+let last = performance.now();
+function loop(now) {
+  const dt = Math.max(0, Math.min((now - last) / 1000, .05)); last = now;
+  update(dt); draw(); requestAnimationFrame(loop);
+}
+function resize() {
+  const box = canvas.getBoundingClientRect(), d = Math.min(devicePixelRatio || 1, 2);
+  W = Math.max(1, box.width); H = Math.max(1, box.height);
+  canvas.width = W * d; canvas.height = H * d; g.setTransform(d, 0, 0, d, 0, 0);
+  cam = frogAt().x - W * .32;
+}
+
+/* ---------- Controls ---------- */
+const save = () => { try { localStorage.setItem('froghop', JSON.stringify({ level, sound })); } catch {} };
+function controls() {
+  $(level).checked = true;
+  $('sound').textContent = sound ? 'Sound on' : 'Sound off';
+  $('sound').setAttribute('aria-pressed', sound);
+}
+$('picks').addEventListener('click', e => { const b = e.target.closest('button'); if (b) pick(b); });
+$('go').addEventListener('click', start);
+$('restart').addEventListener('click', toMenu);
+$('sound').addEventListener('click', () => { sound = !sound; if (!sound) window.speechSynthesis?.cancel(); controls(); save(); });
+for (const id of ['easy', 'hard']) $(id).addEventListener('change', () => { level = id; save(); });
+addEventListener('keydown', e => { // on a keyboard, type one of the letters shown
+  if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+  const b = [...$('picks').children].find(b => b.textContent === e.key.toUpperCase());
+  if (b) pick(b);
+});
+
+function boot(d) {
+  try { const s = JSON.parse(localStorage.getItem('froghop')); if (s) { level = s.level === 'hard' ? 'hard' : 'easy'; sound = s.sound !== false; } } catch {}
+  if (d && d.index >= 0 && d.index < 25 && d.playing) {
+    index = d.index; firstTry = d.firstTry || 0; level = d.level === 'hard' ? 'hard' : 'easy';
+    pads.forEach((p, i) => { p.lift = i === index ? 1 : 0; });
+    ask(false);
+  }
+  controls(); show();
+  const ro = new ResizeObserver(resize); ro.observe(canvas); resize();
+  document.fonts?.load('600 74px Fredoka').catch(() => {});
+  requestAnimationFrame(loop);
+}
+const hot = window.claude?.hot;
+hot?.snapshot?.(() => ({ index, firstTry, level, playing: state !== 'menu' && state !== 'finished' }));
+hot?.ready ? hot.ready(boot) : boot(hot?.data ?? {});
+}
+</script>
+</body>
+</html>
